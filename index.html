@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slash AI</title>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f3f7f6;--ink:#10231f;--card:#fff;--line:#cfdcd8;--accent:#0b6b5b}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a18;--ink:#e4efec;--card:#172724;--line:#2c423d;--accent:#2f9e88}}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.6 "Hind Siliguri",system-ui,sans-serif}
+header,form,#chat{width:100%;max-width:760px;margin:0 auto;padding:12px 16px}
+header{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:600}
+#chat{flex:1;overflow-y:auto}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 20px}
+.user{margin-left:auto;width:fit-content;max-width:85%;background:var(--card);border:1px solid var(--line);border-radius:18px 18px 4px 18px;padding:8px 14px}
+pre{white-space:pre;overflow-x:auto;background:#0b1513;color:#e4efec;padding:12px;border-radius:8px;font-size:14px}
+form{display:flex;gap:8px;align-items:flex-end}
+textarea{flex:1;resize:none;max-height:160px;padding:11px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;font:inherit}
+button{border:0;border-radius:12px;padding:11px 18px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<header>Slash AI <button id="clear" type="button">New chat</button></header>
+<main id="chat"></main>
+<form id="form">
+<textarea id="input" rows="1" placeholder="Ask anything" aria-label="Message"></textarea>
+<button id="send">Send</button>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+let history = [];
+try { history = JSON.parse(localStorage.getItem("slash")) || []; } catch {}
+
+const save = () => { try { localStorage.setItem("slash", JSON.stringify(history)); } catch {} };
+
+function paint(el, text) {
+  el.textContent = "";
+  text.split("```").forEach((part, i) => {
+    if (i % 2) {
+      const pre = document.createElement("pre");
+      pre.textContent = part.replace(/^[\w+-]*\n/, "");
+      el.append(pre);
+    } else el.append(part);
+  });
+}
+
+function add(role, text) {
+  const el = document.createElement("div");
+  el.className = "msg " + role;
+  paint(el, text);
+  $("chat").append(el);
+  $("chat").scrollTop = $("chat").scrollHeight;
+  return el;
+}
+
+function render() {
+  $("chat").textContent = "";
+  if (!history.length) add("assistant", "Hi, I'm Slash. What can I help you with?");
+  history.forEach(m => add(m.role, m.content));
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("input").value.trim();
+  if (!text || $("send").disabled) return;
+  $("input").value = "";
+  $("send").disabled = $("clear").disabled = true;
+  history.push({ role: "user", content: text });
+  add("user", text);
+  const out = add("assistant", "Thinking…");
+  let answer = "";
+  try {
+    const res = await fetch("/api/chat", { method: "POST", body: JSON.stringify({ messages: history }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Server error " + res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data: ") || line.includes("[DONE]")) continue;
+        const piece = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content;
+        if (piece) {
+          answer += piece;
+          paint(out, answer);
+          $("chat").scrollTop = $("chat").scrollHeight;
+        }
+      }
+    }
+    if (!answer) throw new Error("No answer came back. Try again.");
+    history.push({ role: "assistant", content: answer });
+    save();
+  } catch (err) {
+    history.pop();
+    out.textContent = err.message;
+    $("input").value = text;
+  }
+  $("send").disabled = $("clear").disabled = false;
+};
+
+$("input").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("form").requestSubmit(); }
+};
+$("clear").onclick = () => { history = []; save(); render(); };
+render();
+</script>
+</body>
+</html>
